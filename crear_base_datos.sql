@@ -80,3 +80,27 @@ WHERE NOT EXISTS (SELECT 1 FROM umbrales_alerta);
 -- DESPUÉS de registrarte en la app, conviértete en administrador
 -- (cambia el correo por el tuyo y ejecuta solo esta línea):
 -- UPDATE usuarios SET role = 'admin' WHERE email = 'tu_correo@ejemplo.com';
+
+-- Datos de DEMOSTRACIÓN para el historial de monitoreo (solo se cargan una vez).
+-- Simulan 60 días de lecturas cada 2 horas en Achupallas, con las tres fuentes:
+-- 'api' (OpenWeather), 'meteostat' (respaldo) y 'manual'.
+SELECT setseed(0.42);
+INSERT INTO monitoreo_log (ubicacion, descripcion, fecha, temperatura, humedad, precipitacion, viento, fuente)
+SELECT '-2.4031,-78.7964',
+       CASE WHEN temp < 3 THEN '⚠️ Alerta automática por helada (dato de demostración)'
+            ELSE '🌤️ Condiciones normales, sin alerta (dato de demostración)' END,
+       ts, temp, hum, prec, vien,
+       CASE WHEN EXTRACT(HOUR FROM ts AT TIME ZONE 'America/Guayaquil') = 12 AND EXTRACT(DOW FROM ts) IN (1, 4) THEN 'manual'
+            WHEN EXTRACT(DOY FROM ts)::int % 9 IN (2, 3) THEN 'meteostat'
+            ELSE 'api' END
+FROM (
+  SELECT ts,
+         ROUND((10.5 + 6.5 * SIN(2 * PI() * (EXTRACT(HOUR FROM ts AT TIME ZONE 'America/Guayaquil') - 9) / 24)
+                + (random() * 4 - 2))::numeric, 1)::float8 AS temp,
+         ROUND((75 - 15 * SIN(2 * PI() * (EXTRACT(HOUR FROM ts AT TIME ZONE 'America/Guayaquil') - 9) / 24)
+                + random() * 10)::numeric)::float8 AS hum,
+         CASE WHEN random() < 0.12 THEN ROUND((random() * 6)::numeric, 1)::float8 ELSE 0 END AS prec,
+         ROUND((8 + random() * 14)::numeric, 1)::float8 AS vien
+  FROM generate_series(date_trunc('hour', NOW()) - INTERVAL '60 days', date_trunc('hour', NOW()) - INTERVAL '2 hours', INTERVAL '2 hours') AS ts
+) d
+WHERE NOT EXISTS (SELECT 1 FROM monitoreo_log WHERE descripcion LIKE '%(dato de demostración)%');

@@ -29,6 +29,8 @@ app.use('/api/monitoreo', monitoreoRoutes);
 app.use('/api/umbrales', umbralesRoutes);
 // 🕒 Ejecuta tareas automáticas
 require('./tarea_alerta_cron');
+// 🔮 Pronóstico de heladas (alerta temprana, cada 3 horas)
+require('./pronostico_heladas');
 
 // Inicia servidor
 app.listen(PORT, '0.0.0.0', () => {
