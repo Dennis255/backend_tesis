@@ -4,11 +4,11 @@
 const cron = require('node-cron');
 const axios = require('axios');
 const pool = require('./db');
+const { decidirAlerta } = require('./escalamiento');
 
 const API_KEY = process.env.WEATHER_API_KEY || 'fcbd3d67b7b75489486709e579a99d03';
 const HORAS_A_FUTURO = 48;     // cuánto hacia adelante se mira el pronóstico
 const UMBRAL_HELADA = 3;       // °C: a esta temperatura del aire ya puede helar a ras del suelo
-const HORAS_SIN_REPETIR = 12;  // no repetir la misma alerta de pronóstico en este lapso
 
 const LOCALIDADES = {
   Achupallas: { lat: -2.4031, lon: -78.7964 },
@@ -52,18 +52,16 @@ async function revisarPronosticoHeladas() {
 
       if (p.temperatura > UMBRAL_HELADA) continue;
 
-      // Evitar duplicados: ¿ya se emitió un pronóstico para este lugar hace poco?
-      const repetida = await pool.query(
-        `SELECT 1 FROM alertas
-         WHERE ubicacion = $1 AND descripcion LIKE '🔮 Pronóstico%'
-           AND fecha > NOW() - ($2 || ' hours')::interval LIMIT 1`,
-        [p.ubicacion, String(HORAS_SIN_REPETIR)]
-      );
-      if (repetida.rows.length > 0) continue;
-
+      // 🔁 No repetir el pronóstico; solo avisar otra vez si ahora se espera una helada PEOR
       const nivel = p.temperatura <= 0 ? 'alto' : 'medio';
-      const descripcion = `🔮 Pronóstico: posible helada en ${p.nombre} el ${fmt.format(p.cuando)} ` +
-        `(mínima esperada ${p.temperatura} °C). Proteger cultivos y animales.`;
+      const decision = await decidirAlerta(pool, { tipo: 'Helada', nivel, ubicacion: p.ubicacion, pronostico: true });
+      if (!decision.emitir) continue;
+
+      const descripcion = decision.escalada
+        ? `🔮 Pronóstico ESCALADO: la helada en ${p.nombre} será más fuerte de lo previsto, el ${fmt.format(p.cuando)} ` +
+          `(mínima esperada ${p.temperatura} °C, nivel ${decision.nivelAnterior} → ${nivel}). Reforzar la protección de cultivos y animales.`
+        : `🔮 Pronóstico: posible helada en ${p.nombre} el ${fmt.format(p.cuando)} ` +
+          `(mínima esperada ${p.temperatura} °C). Proteger cultivos y animales.`;
 
       await pool.query(
         `INSERT INTO alertas (tipo, nivel, ubicacion, descripcion, fecha, temperatura, humedad, precipitacion, viento)

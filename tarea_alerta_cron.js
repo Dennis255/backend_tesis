@@ -1,6 +1,7 @@
 const cron = require('node-cron');
 const axios = require('axios');
 const pool = require('./db');
+const { decidirAlerta } = require('./escalamiento');
 const fs = require('fs');
 const { DateTime } = require('luxon'); // ✅ Luxon para manejar zona horaria
 
@@ -139,12 +140,21 @@ async function ejecutarMonitoreoAutomatico() {
 
   if (tipo) {
     try {
-      await pool.query(`
-        INSERT INTO alertas (tipo, nivel, ubicacion, descripcion, fecha, temperatura, humedad, precipitacion, viento)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-      `, [tipo, nivel, ubicacion, descripcion, fecha, temperatura, humedad, precipitacion, viento]);
+      // 🔁 No repetir la misma alerta; solo avisar de nuevo si la situación EMPEORA de nivel
+      const decision = await decidirAlerta(pool, { tipo, nivel, ubicacion });
+      if (!decision.emitir) {
+        console.log(`🔁 ${tipo} sigue en nivel ${nivel} (ya avisado como ${decision.nivelAnterior}), no se repite la alerta.`);
+      } else {
+        const textoAlerta = decision.escalada
+          ? `🚨 ALERTA ESCALADA: la ${tipo.toLowerCase()} empeoró de nivel ${decision.nivelAnterior} a ${nivel}. Tomar medidas adicionales de inmediato.`
+          : descripcion;
+        await pool.query(`
+          INSERT INTO alertas (tipo, nivel, ubicacion, descripcion, fecha, temperatura, humedad, precipitacion, viento)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        `, [tipo, nivel, ubicacion, textoAlerta, fecha, temperatura, humedad, precipitacion, viento]);
 
-      console.log(`📢 Alerta creada por ${tipo}`);
+        console.log(decision.escalada ? `🚨 Alerta ESCALADA por ${tipo} (${decision.nivelAnterior} → ${nivel})` : `📢 Alerta creada por ${tipo}`);
+      }
     } catch (e) {
       console.error('❌ Error al insertar alerta automática:', e.message);
     }
